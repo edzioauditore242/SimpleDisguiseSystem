@@ -17,6 +17,16 @@ namespace DisguiseManager {
     static bool g_pendingPostCombatEvaluate = false;
     static bool g_pendingSoftDiscover = false;
 
+    // Only treat LockChanged as player unlock if we activated that ref recently
+    static RE::FormID g_lastPlayerActivateRef = 0;
+    static float g_lastPlayerActivateRealTime = -1.0f;
+
+    static float GetRealTimeSeconds() {
+        using namespace std::chrono;
+        static const auto start = steady_clock::now();
+        return duration<float>(steady_clock::now() - start).count();
+    }
+
     static float GetCurrentGameTimeSeconds() {
         auto calendar = RE::Calendar::GetSingleton();
         if (!calendar) return 0.0f;
@@ -640,20 +650,36 @@ namespace DisguiseManager {
             auto player = RE::PlayerCharacter::GetSingleton();
             if (!player) return RE::BSEventNotifyControl::kContinue;
 
-            if (ev->newContainer != player->GetFormID()) {
+            const auto playerID = player->GetFormID();
+            if (ev->newContainer != playerID) {
                 return RE::BSEventNotifyControl::kContinue;
             }
-            if (ev->oldContainer == player->GetFormID()) {
+            if (ev->oldContainer == playerID) {
                 return RE::BSEventNotifyControl::kContinue;
             }
-            if (ev->itemCount <= 0) return RE::BSEventNotifyControl::kContinue;
+            if (ev->itemCount <= 0) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
 
             if (RE::UI::GetSingleton() && RE::UI::GetSingleton()->IsMenuOpen(RE::BarterMenu::MENU_NAME)) {
                 return RE::BSEventNotifyControl::kContinue;
             }
 
+            if (Configuration::DebugMode) {
+                logger::info("ContainerChanged → player gained item (old={:08X}, base={:08X}, count={})", ev->oldContainer, ev->baseObj, ev->itemCount);
+            }
+
+            bool anyActive = false;
             for (auto& [formID, state] : ActiveDisguises) {
-                if (!PassesSuspicionGates(player, state)) continue;
+                if (!state.isActive) continue;
+                anyActive = true;
+
+                if (!PassesSuspicionGates(player, state)) {
+                    if (Configuration::DebugMode) {
+                        logger::info("  Item take ignored for {} (need detected + stance, not combat, no timeout)", GetFactionLabel(state.faction));
+                    }
+                    continue;
+                }
 
                 state.itemTakeCount += 1;
                 if (Configuration::DebugMode) {
@@ -666,15 +692,41 @@ namespace DisguiseManager {
                     break;
                 }
 
-                const int remaining = limit - state.itemTakeCount;
-                Notification::ShowItemTaken(remaining);
+                Notification::ShowItemTaken(limit - state.itemTakeCount);
                 break;
+            }
+
+            if (Configuration::DebugMode && !anyActive) {
+                logger::info("  Item take ignored (no active disguise)");
             }
 
             return RE::BSEventNotifyControl::kContinue;
         }
     };
     static ContainerChangedSink g_containerSink;
+
+    class ActivateEventSink : public RE::BSTEventSink<RE::TESActivateEvent> {
+    public:
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* ev, RE::BSTEventSource<RE::TESActivateEvent>*) override {
+            if (!ev || !ev->objectActivated || !ev->actionRef) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            auto player = RE::PlayerCharacter::GetSingleton();
+            if (!player || ev->actionRef.get() != player) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            g_lastPlayerActivateRef = ev->objectActivated->GetFormID();
+            g_lastPlayerActivateRealTime = GetRealTimeSeconds();
+
+            if (Configuration::DebugMode) {
+                logger::info("Player activated ref {:08X}", g_lastPlayerActivateRef);
+            }
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    };
+    static ActivateEventSink g_activateSink;
 
     class LockChangedSink : public RE::BSTEventSink<RE::TESLockChangedEvent> {
     public:
@@ -695,11 +747,20 @@ namespace DisguiseManager {
                 return RE::BSEventNotifyControl::kContinue;
             }
 
+            const RE::FormID refID = refr->GetFormID();
+            const float nowR = GetRealTimeSeconds();
+            if (refID != g_lastPlayerActivateRef || (nowR - g_lastPlayerActivateRealTime) > 2.0f) {
+                if (Configuration::DebugMode) {
+                    logger::info("LockChanged ignored (not a recent player unlock) ref={:08X}", refID);
+                }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
             for (auto& [formID, state] : ActiveDisguises) {
                 if (!PassesSuspicionGates(player, state)) continue;
 
                 if (Configuration::DebugMode) {
-                    logger::info("Unlock while detected by {} → soft discover", GetFactionLabel(state.faction));
+                    logger::info("Player unlock while detected by {} → soft discover", GetFactionLabel(state.faction));
                 }
                 SoftDiscover(formID);
                 break;
@@ -726,8 +787,9 @@ namespace DisguiseManager {
             source->AddEventSink<RE::TESEquipEvent>(&g_equipSink);
             source->AddEventSink<RE::TESHitEvent>(&g_hitSink);
             source->AddEventSink<RE::TESContainerChangedEvent>(&g_containerSink);
+            source->AddEventSink<RE::TESActivateEvent>(&g_activateSink);
             source->AddEventSink<RE::TESLockChangedEvent>(&g_lockSink);
-            logger::info("Equip + Hit + Container + Lock event sinks registered");
+            logger::info("Equip + Hit + Container + Activate + Lock event sinks registered");
         }
         ScheduleTimerCheck();
         logger::info("Automatic timer checker started");
