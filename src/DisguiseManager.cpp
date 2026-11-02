@@ -17,7 +17,6 @@ namespace DisguiseManager {
     static bool g_pendingPostCombatEvaluate = false;
     static bool g_pendingSoftDiscover = false;
 
-    // Only treat LockChanged as player unlock if we activated that ref recently
     static RE::FormID g_lastPlayerActivateRef = 0;
     static float g_lastPlayerActivateRealTime = -1.0f;
 
@@ -50,6 +49,13 @@ namespace DisguiseManager {
         const char* editorID = faction->GetFormEditorID();
         if (editorID && editorID[0] != '\0') return editorID;
         return std::format("FormID:{:08X}", faction->GetFormID());
+    }
+
+    static std::string GetFactionEditorID(RE::TESFaction* faction) {
+        if (!faction) return {};
+        const char* editorID = faction->GetFormEditorID();
+        if (editorID && editorID[0] != '\0') return editorID;
+        return GetFactionLabel(faction);
     }
 
     static bool IsWeaponDrawn(RE::Actor* actor) {
@@ -327,11 +333,21 @@ namespace DisguiseManager {
         return false;
     }
 
+    // Suspicion timer: needs stance (weapon drawn / sneaking)
     static bool PassesSuspicionGates(RE::Actor* player, ActiveDisguise& state) {
         if (!player || !state.isActive || !state.faction) return false;
         if (state.removeAtGameTime > 0.0f) return false;
         if (player->IsInCombat()) return false;
         if (!MatchesSuspicionStance(player)) return false;
+        if (!HasDetectedWatcher(player, state.faction)) return false;
+        return true;
+    }
+
+    // Item take + unlock: detection only (no stance)
+    static bool PassesLootGates(RE::Actor* player, ActiveDisguise& state) {
+        if (!player || !state.isActive || !state.faction) return false;
+        if (state.removeAtGameTime > 0.0f) return false;
+        if (player->IsInCombat()) return false;
         if (!HasDetectedWatcher(player, state.faction)) return false;
         return true;
     }
@@ -394,7 +410,7 @@ namespace DisguiseManager {
             }
         }
 
-        std::vector<std::string> newlyDisguised;
+        bool anyNewlyApplied = false;
 
         for (auto& [formID, n] : needs) {
             if (!n.faction) continue;
@@ -420,7 +436,7 @@ namespace DisguiseManager {
                     state.appliedRank = n.bestRank;
                     if (wasInactive) {
                         state.itemTakeCount = 0;
-                        newlyDisguised.push_back(n.editorID);
+                        anyNewlyApplied = true;
                     }
                 } else {
                     CleanupDismissedFollowers(state);
@@ -463,8 +479,16 @@ namespace DisguiseManager {
             }
         }
 
-        if (!newlyDisguised.empty() && !isLoadEvaluation) {
-            Notification::ShowDisguiseOn(newlyDisguised);
+        // Notify with ALL currently active disguise factions
+        if (anyNewlyApplied && !isLoadEvaluation) {
+            std::vector<std::string> allActive;
+            for (auto& [fid, st] : ActiveDisguises) {
+                if (!st.isActive || !st.faction) continue;
+                allActive.push_back(GetFactionEditorID(st.faction));
+            }
+            if (!allActive.empty()) {
+                Notification::ShowDisguiseOn(allActive);
+            }
         }
 
         UpdateTimers();
@@ -674,9 +698,9 @@ namespace DisguiseManager {
                 if (!state.isActive) continue;
                 anyActive = true;
 
-                if (!PassesSuspicionGates(player, state)) {
+                if (!PassesLootGates(player, state)) {
                     if (Configuration::DebugMode) {
-                        logger::info("  Item take ignored for {} (need detected + stance, not combat, no timeout)", GetFactionLabel(state.faction));
+                        logger::info("  Item take ignored for {} (need detected, not combat, no timeout)", GetFactionLabel(state.faction));
                     }
                     continue;
                 }
@@ -749,15 +773,20 @@ namespace DisguiseManager {
 
             const RE::FormID refID = refr->GetFormID();
             const float nowR = GetRealTimeSeconds();
-            if (refID != g_lastPlayerActivateRef || (nowR - g_lastPlayerActivateRealTime) > 2.0f) {
+            const bool recentActivate = (refID == g_lastPlayerActivateRef && (nowR - g_lastPlayerActivateRealTime) <= 2.0f);
+
+            const float dist = player->GetPosition().GetDistance(refr->GetPosition());
+            const bool closeEnough = dist <= 200.0f;
+
+            if (!recentActivate && !closeEnough) {
                 if (Configuration::DebugMode) {
-                    logger::info("LockChanged ignored (not a recent player unlock) ref={:08X}", refID);
+                    logger::info("LockChanged ignored (not player unlock) ref={:08X} dist={:.0f}", refID, dist);
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
 
             for (auto& [formID, state] : ActiveDisguises) {
-                if (!PassesSuspicionGates(player, state)) continue;
+                if (!PassesLootGates(player, state)) continue;
 
                 if (Configuration::DebugMode) {
                     logger::info("Player unlock while detected by {} → soft discover", GetFactionLabel(state.faction));
