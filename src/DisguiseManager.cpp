@@ -1,6 +1,7 @@
 ﻿#include "DisguiseManager.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <thread>
@@ -19,6 +20,7 @@ namespace DisguiseManager {
 
     static RE::FormID g_lastPlayerActivateRef = 0;
     static float g_lastPlayerActivateRealTime = -1.0f;
+    static RE::TESObjectCELL* g_lastPlayerCell = nullptr;
 
     static float GetRealTimeSeconds() {
         using namespace std::chrono;
@@ -56,6 +58,16 @@ namespace DisguiseManager {
         const char* editorID = faction->GetFormEditorID();
         if (editorID && editorID[0] != '\0') return editorID;
         return GetFactionLabel(faction);
+    }
+
+    static float GetDistance(RE::Actor* player, RE::TESObjectREFR* refr) {
+        if (!player || !refr) return 999999.0f;
+        const auto p = player->GetPosition();
+        const auto r = refr->GetPosition();
+        const float dx = p.x - r.x;
+        const float dy = p.y - r.y;
+        const float dz = p.z - r.z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
     }
 
     static bool IsWeaponDrawn(RE::Actor* actor) {
@@ -333,7 +345,6 @@ namespace DisguiseManager {
         return false;
     }
 
-    // Suspicion timer: needs stance (weapon drawn / sneaking)
     static bool PassesSuspicionGates(RE::Actor* player, ActiveDisguise& state) {
         if (!player || !state.isActive || !state.faction) return false;
         if (state.removeAtGameTime > 0.0f) return false;
@@ -343,7 +354,6 @@ namespace DisguiseManager {
         return true;
     }
 
-    // Item take + unlock: detection only (no stance)
     static bool PassesLootGates(RE::Actor* player, ActiveDisguise& state) {
         if (!player || !state.isActive || !state.faction) return false;
         if (state.removeAtGameTime > 0.0f) return false;
@@ -479,7 +489,6 @@ namespace DisguiseManager {
             }
         }
 
-        // Notify with ALL currently active disguise factions
         if (anyNewlyApplied && !isLoadEvaluation) {
             std::vector<std::string> allActive;
             for (auto& [fid, st] : ActiveDisguises) {
@@ -507,6 +516,23 @@ namespace DisguiseManager {
         auto player = RE::PlayerCharacter::GetSingleton();
 
         if (player) {
+            auto* cell = player->GetParentCell();
+            if (cell != g_lastPlayerCell) {
+                const bool hadCell = g_lastPlayerCell != nullptr;
+                g_lastPlayerCell = cell;
+
+                if (hadCell && Configuration::EnableItemCounterResetOnCellChange) {
+                    for (auto& [formID, state] : ActiveDisguises) {
+                        if (state.itemTakeCount != 0) {
+                            if (Configuration::DebugMode) {
+                                logger::info("Cell change → reset item counter for {} (was {})", GetFactionLabel(state.faction), state.itemTakeCount);
+                            }
+                            state.itemTakeCount = 0;
+                        }
+                    }
+                }
+            }
+
             bool isInCombat = player->IsInCombat();
             if (g_pendingPostCombatEvaluate && !isInCombat) {
                 g_pendingPostCombatEvaluate = false;
@@ -666,7 +692,9 @@ namespace DisguiseManager {
 
     class ContainerChangedSink : public RE::BSTEventSink<RE::TESContainerChangedEvent> {
     public:
-        RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* ev, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* ev,
+
+                                              RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
             if (!ev || !Configuration::EnableMod || !Configuration::EnableItemRestriction) {
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -775,11 +803,11 @@ namespace DisguiseManager {
             const float nowR = GetRealTimeSeconds();
             const bool recentActivate = (refID == g_lastPlayerActivateRef && (nowR - g_lastPlayerActivateRealTime) <= 2.0f);
 
-            const float dist = player->GetPosition().GetDistance(refr->GetPosition());
+            const float dist = GetDistance(player, refr);
             const bool closeEnough = dist <= 200.0f;
 
             if (!recentActivate && !closeEnough) {
-                if (Configuration::DebugMode) {
+                if (Configuration::DebugMode && dist < 500.0f) {
                     logger::info("LockChanged ignored (not player unlock) ref={:08X} dist={:.0f}", refID, dist);
                 }
                 return RE::BSEventNotifyControl::kContinue;

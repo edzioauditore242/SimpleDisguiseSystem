@@ -35,6 +35,7 @@ namespace UI {
         bool notifWritten = false;
         bool itemEnableWritten = false;
         bool itemLimitWritten = false;
+        bool cellResetWritten = false;
 
         while (std::getline(in, line)) {
             std::string trimmed = line;
@@ -109,13 +110,19 @@ namespace UI {
                     itemLimitWritten = true;
                     continue;
                 }
+                if (trimmed.find("EnableItemCounterResetOnCellChange") != std::string::npos) {
+                    buffer << "EnableItemCounterResetOnCellChange = " << (Configuration::EnableItemCounterResetOnCellChange ? "true" : "false") << "\n";
+                    cellResetWritten = true;
+                    continue;
+                }
             }
 
             buffer << line << "\n";
         }
         in.close();
 
-        if (!enableWritten || !timeoutWritten || !followerWritten || !debugWritten || !susEnableWritten || !susTimerWritten || !susWeaponWritten || !susSneakWritten || !notifWritten || !itemEnableWritten || !itemLimitWritten) {
+        if (!enableWritten || !timeoutWritten || !followerWritten || !debugWritten || !susEnableWritten || !susTimerWritten || !susWeaponWritten || !susSneakWritten || !notifWritten || !itemEnableWritten || !itemLimitWritten ||
+            !cellResetWritten) {
             buffer << "\n[General]\n";
             if (!enableWritten) buffer << "EnableMod = " << (Configuration::EnableMod ? "true" : "false") << "\n";
             if (!timeoutWritten) buffer << "TimeoutDuration = " << Configuration::TimeoutDuration << "\n";
@@ -128,6 +135,7 @@ namespace UI {
             if (!notifWritten) buffer << "EnableNotifications = " << (Configuration::EnableNotifications ? "true" : "false") << "\n";
             if (!itemEnableWritten) buffer << "EnableItemRestriction = " << (Configuration::EnableItemRestriction ? "true" : "false") << "\n";
             if (!itemLimitWritten) buffer << "ItemRestrictionLimit = " << Configuration::ItemRestrictionLimit << "\n";
+            if (!cellResetWritten) buffer << "EnableItemCounterResetOnCellChange = " << (Configuration::EnableItemCounterResetOnCellChange ? "true" : "false") << "\n";
         }
 
         std::ofstream out(Configuration::IniPath);
@@ -172,6 +180,12 @@ namespace UI {
         ImGuiMCP::Text("%s", Translation::Get("Settings_Timeout"));
         ImGuiMCP::SliderFloat("##TimeoutDuration", &Configuration::TimeoutDuration, 1.0f, 600.0f, "%.0f");
 
+        // Notifications directly under timeout slider
+        bool notif = Configuration::EnableNotifications;
+        if (ImGuiMCP::Checkbox(Translation::Get("Settings_EnableNotifications"), &notif)) {
+            Configuration::EnableNotifications = notif;
+        }
+
         ImGuiMCP::Spacing();
 
         bool follower = Configuration::FollowerSupport;
@@ -212,15 +226,6 @@ namespace UI {
         ImGuiMCP::Separator();
         ImGuiMCP::Spacing();
 
-        bool notif = Configuration::EnableNotifications;
-        if (ImGuiMCP::Checkbox(Translation::Get("Settings_EnableNotifications"), &notif)) {
-            Configuration::EnableNotifications = notif;
-        }
-
-        ImGuiMCP::Spacing();
-        ImGuiMCP::Separator();
-        ImGuiMCP::Spacing();
-
         bool itemRest = Configuration::EnableItemRestriction;
         if (ImGuiMCP::Checkbox(Translation::Get("Settings_EnableItemRestriction"), &itemRest)) {
             Configuration::EnableItemRestriction = itemRest;
@@ -230,6 +235,11 @@ namespace UI {
         int limit = Configuration::ItemRestrictionLimit;
         if (ImGuiMCP::SliderInt("##ItemRestrictionLimit", &limit, 0, 20, "%d")) {
             Configuration::ItemRestrictionLimit = limit;
+        }
+
+        bool cellReset = Configuration::EnableItemCounterResetOnCellChange;
+        if (ImGuiMCP::Checkbox(Translation::Get("Settings_ItemCounterResetOnCellChange"), &cellReset)) {
+            Configuration::EnableItemCounterResetOnCellChange = cellReset;
         }
 
         ImGuiMCP::Spacing();

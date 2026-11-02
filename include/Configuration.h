@@ -31,6 +31,7 @@ namespace Configuration {
 
     inline bool EnableItemRestriction = false;
     inline int ItemRestrictionLimit = 3;
+    inline bool EnableItemCounterResetOnCellChange = true;
 
     inline std::vector<DisguiseEntry> DisguiseEntries;
     inline std::filesystem::path IniPath;

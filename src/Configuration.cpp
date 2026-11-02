@@ -211,6 +211,9 @@ namespace Configuration {
                 } catch (...) {
                     logger::error("Invalid ItemRestrictionLimit value");
                 }
+            } else if (key == "EnableItemCounterResetOnCellChange") {
+                EnableItemCounterResetOnCellChange = toBool(value);
+                logger::info("EnableItemCounterResetOnCellChange = {}", EnableItemCounterResetOnCellChange);
             } else if (key == "EnableArmedTimer") {
                 legacyArmedEnable = toBool(value);
             } else if (key == "ArmedTimer") {
@@ -267,7 +270,8 @@ namespace Configuration {
                 out << "SuspicionSneaking = true\n";
                 out << "EnableNotifications = true\n";
                 out << "EnableItemRestriction = false\n";
-                out << "ItemRestrictionLimit = 3\n\n";
+                out << "ItemRestrictionLimit = 3\n";
+                out << "EnableItemCounterResetOnCellChange = true\n\n";
                 out << "[Disguise]\n";
                 out << "; Format: Keyword1,Keyword2|FactionEditorID\n";
                 out << "; Format: Keyword1,Keyword2|Faction1,Faction2\n";
