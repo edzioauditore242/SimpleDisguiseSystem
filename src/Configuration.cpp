@@ -129,7 +129,6 @@ namespace Configuration {
         std::string line;
         std::string currentSection;
 
-        // Legacy keys (optional migration)
         bool legacyArmedEnable = false;
         bool legacySneakEnable = false;
         float legacyArmedDur = -1.0f;
@@ -178,9 +177,7 @@ namespace Configuration {
             } else if (key == "DebugMode") {
                 DebugMode = toBool(value);
                 logger::info("DebugMode = {}", DebugMode);
-            }
-            // --- New unified suspicion ---
-            else if (key == "EnableSuspicionTimer") {
+            } else if (key == "EnableSuspicionTimer") {
                 EnableSuspicionTimer = toBool(value);
                 sawNewSuspicion = true;
                 logger::info("EnableSuspicionTimer = {}", EnableSuspicionTimer);
@@ -200,9 +197,21 @@ namespace Configuration {
                 SuspicionSneaking = toBool(value);
                 sawNewSuspicion = true;
                 logger::info("SuspicionSneaking = {}", SuspicionSneaking);
-            }
-            // --- Legacy (Armed / Sneak) → migrate if new keys missing ---
-            else if (key == "EnableArmedTimer") {
+            } else if (key == "EnableNotifications") {
+                EnableNotifications = toBool(value);
+                logger::info("EnableNotifications = {}", EnableNotifications);
+            } else if (key == "EnableItemRestriction") {
+                EnableItemRestriction = toBool(value);
+                logger::info("EnableItemRestriction = {}", EnableItemRestriction);
+            } else if (key == "ItemRestrictionLimit") {
+                try {
+                    ItemRestrictionLimit = std::stoi(value);
+                    if (ItemRestrictionLimit < 0) ItemRestrictionLimit = 0;
+                    logger::info("ItemRestrictionLimit = {}", ItemRestrictionLimit);
+                } catch (...) {
+                    logger::error("Invalid ItemRestrictionLimit value");
+                }
+            } else if (key == "EnableArmedTimer") {
                 legacyArmedEnable = toBool(value);
             } else if (key == "ArmedTimer") {
                 try {
@@ -233,10 +242,6 @@ namespace Configuration {
             }
             SuspicionTimerDuration = dur;
             logger::info("Migrated legacy Armed/Sneak settings → Suspicion timer");
-            logger::info("EnableSuspicionTimer = {}", EnableSuspicionTimer);
-            logger::info("SuspicionWeaponDrawn = {}", SuspicionWeaponDrawn);
-            logger::info("SuspicionSneaking = {}", SuspicionSneaking);
-            logger::info("SuspicionTimer = {:.1f}", SuspicionTimerDuration);
         }
     }
 
@@ -259,7 +264,10 @@ namespace Configuration {
                 out << "EnableSuspicionTimer = false\n";
                 out << "SuspicionTimer = 5\n";
                 out << "SuspicionWeaponDrawn = true\n";
-                out << "SuspicionSneaking = true\n\n";
+                out << "SuspicionSneaking = true\n";
+                out << "EnableNotifications = true\n";
+                out << "EnableItemRestriction = false\n";
+                out << "ItemRestrictionLimit = 3\n\n";
                 out << "[Disguise]\n";
                 out << "; Format: Keyword1,Keyword2|FactionEditorID\n";
                 out << "; Format: Keyword1,Keyword2|Faction1,Faction2\n";

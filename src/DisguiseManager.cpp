@@ -10,10 +10,12 @@
 
 #include "Configuration.h"
 #include "Logger.h"
+#include "Notification.h"
 
 namespace DisguiseManager {
     static bool g_playerWasInCombat = false;
     static bool g_pendingPostCombatEvaluate = false;
+    static bool g_pendingSoftDiscover = false;
 
     static float GetCurrentGameTimeSeconds() {
         auto calendar = RE::Calendar::GetSingleton();
@@ -26,26 +28,17 @@ namespace DisguiseManager {
         float timescale = 20.0f;
         if (calendar) {
             timescale = calendar->GetTimescale();
-            if (timescale <= 0.0f) {
-                timescale = 20.0f;
-            }
+            if (timescale <= 0.0f) timescale = 20.0f;
         }
         return realSeconds * timescale;
     }
 
     static std::string GetFactionLabel(RE::TESFaction* faction) {
         if (!faction) return "<null>";
-
         const char* fullName = faction->GetFullName();
-        if (fullName && fullName[0] != '\0') {
-            return fullName;
-        }
-
+        if (fullName && fullName[0] != '\0') return fullName;
         const char* editorID = faction->GetFormEditorID();
-        if (editorID && editorID[0] != '\0') {
-            return editorID;
-        }
-
+        if (editorID && editorID[0] != '\0') return editorID;
         return std::format("FormID:{:08X}", faction->GetFormID());
     }
 
@@ -59,40 +52,28 @@ namespace DisguiseManager {
 
     static bool IsPlayerSneaking(RE::Actor* actor) { return actor && actor->IsSneaking(); }
 
-    // Game detection (sneak, light, invisibility, etc.)
     static bool IsDetectedByNpc(RE::Actor* npc, RE::Actor* player) {
         if (!npc || !player) return false;
         const std::int32_t level = npc->RequestDetectionLevel(player, RE::DETECTION_PRIORITY::kNormal);
         return level > 0;
     }
 
-    // Player matches at least one enabled suspicion stance
     static bool MatchesSuspicionStance(RE::Actor* player) {
         if (!player) return false;
-
-        if (Configuration::SuspicionWeaponDrawn && IsWeaponDrawn(player)) {
-            return true;
-        }
-        if (Configuration::SuspicionSneaking && IsPlayerSneaking(player)) {
-            return true;
-        }
+        if (Configuration::SuspicionWeaponDrawn && IsWeaponDrawn(player)) return true;
+        if (Configuration::SuspicionSneaking && IsPlayerSneaking(player)) return true;
         return false;
     }
 
     static int CountWornKeywords(RE::Actor* actor, const std::vector<std::string>& required) {
         if (!actor || required.empty()) return 0;
-
         int count = 0;
         std::vector<bool> found(required.size(), false);
-
         auto inv = actor->GetInventory([](RE::TESBoundObject& obj) { return obj.IsArmor(); });
-
         for (auto& [item, data] : inv) {
             if (!data.second->IsWorn()) continue;
-
             auto armor = item->As<RE::TESObjectARMO>();
             if (!armor) continue;
-
             for (size_t i = 0; i < required.size(); ++i) {
                 if (!found[i] && armor->HasKeywordString(required[i])) {
                     found[i] = true;
@@ -105,7 +86,6 @@ namespace DisguiseManager {
 
     static void AddFactionToActor(RE::Actor* actor, RE::TESFaction* faction, std::int8_t rank) {
         if (!actor || !faction) return;
-
         if (actor->IsInFaction(faction)) {
             auto currentRank = actor->GetFactionRank(faction, false);
             if (currentRank != rank) {
@@ -117,7 +97,6 @@ namespace DisguiseManager {
             }
             return;
         }
-
         actor->AddToFaction(faction, rank);
         if (Configuration::DebugMode) {
             logger::info("Added faction {} (rank {}) to {}", GetFactionLabel(faction), rank, actor->GetDisplayFullName());
@@ -143,10 +122,8 @@ namespace DisguiseManager {
     static void ApplyAdd(ActiveDisguise& state, RE::TESFaction* faction, std::int8_t rank) {
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player || !faction) return;
-
         AddFactionToActor(player, faction, rank);
         state.appliedActors.insert(player->GetFormID());
-
         if (Configuration::FollowerSupport) {
             auto processLists = RE::ProcessLists::GetSingleton();
             if (processLists) {
@@ -166,7 +143,6 @@ namespace DisguiseManager {
             state.appliedActors.clear();
             return;
         }
-
         for (auto formID : state.appliedActors) {
             if (auto* actor = LookupActorByFormID(formID)) {
                 RemoveFactionFromActor(actor, state.faction);
@@ -177,22 +153,17 @@ namespace DisguiseManager {
 
     static void CleanupDismissedFollowers(ActiveDisguise& state) {
         if (!state.faction || state.appliedActors.empty()) return;
-
         auto player = RE::PlayerCharacter::GetSingleton();
         if (!player) return;
-
         const RE::FormID playerID = player->GetFormID();
         std::vector<RE::FormID> toErase;
-
         for (auto formID : state.appliedActors) {
             if (formID == playerID) continue;
-
             auto* actor = LookupActorByFormID(formID);
             if (!actor) {
                 toErase.push_back(formID);
                 continue;
             }
-
             if (!actor->IsPlayerTeammate()) {
                 RemoveFactionFromActor(actor, state.faction);
                 toErase.push_back(formID);
@@ -201,27 +172,19 @@ namespace DisguiseManager {
                 }
             }
         }
-
-        for (auto id : toErase) {
-            state.appliedActors.erase(id);
-        }
+        for (auto id : toErase) state.appliedActors.erase(id);
     }
 
     static void SyncCurrentFollowers(ActiveDisguise& state, std::int8_t rank) {
         if (!Configuration::FollowerSupport || !state.isActive || !state.faction) return;
-
         auto processLists = RE::ProcessLists::GetSingleton();
         if (!processLists) return;
-
         for (auto& handle : processLists->highActorHandles) {
             auto actor = handle.get();
             if (!actor || !actor->IsPlayerTeammate()) continue;
-
             const auto id = actor->GetFormID();
-            if (state.appliedActors.contains(id)) {
-                AddFactionToActor(actor.get(), state.faction, rank);
-            } else {
-                AddFactionToActor(actor.get(), state.faction, rank);
+            AddFactionToActor(actor.get(), state.faction, rank);
+            if (!state.appliedActors.contains(id)) {
                 state.appliedActors.insert(id);
                 if (Configuration::DebugMode) {
                     logger::info("Added disguise faction {} to new follower {}", GetFactionLabel(state.faction), actor->GetDisplayFullName());
@@ -230,14 +193,19 @@ namespace DisguiseManager {
         }
     }
 
-    static void ClearSuspicionTimer(ActiveDisguise& state) {
-        if (state.suspicionAtGameTime > 0.0f && Configuration::DebugMode) {
-            logger::info("Suspicion timer cancelled for {}", GetFactionLabel(state.faction));
+    static void ClearSuspicionTimer(ActiveDisguise& state, bool notifyClear) {
+        if (state.suspicionAtGameTime > 0.0f) {
+            if (Configuration::DebugMode) {
+                logger::info("Suspicion timer cancelled for {}", GetFactionLabel(state.faction));
+            }
+            if (notifyClear) {
+                Notification::Show("SuspicionClear");
+            }
         }
         state.suspicionAtGameTime = -1.0f;
     }
 
-    static void RemoveFactionAndLinked(RE::FormID triggerId) {
+    static void RemoveFactionAndLinked(RE::FormID triggerId, bool fromDiscover) {
         std::unordered_set<RE::FormID> toRemove;
         toRemove.insert(triggerId);
 
@@ -250,40 +218,112 @@ namespace DisguiseManager {
                 }
             }
             if (!contains) continue;
-
             for (auto& ft : entry.factions) {
-                if (ft.faction) {
-                    toRemove.insert(ft.faction->GetFormID());
-                }
+                if (ft.faction) toRemove.insert(ft.faction->GetFormID());
             }
         }
 
+        bool anyWasActive = false;
         for (auto id : toRemove) {
             auto it = ActiveDisguises.find(id);
             if (it == ActiveDisguises.end()) continue;
             auto& state = it->second;
+            if (state.isActive) anyWasActive = true;
             ApplyRemoveTracked(state);
             state.isActive = false;
             state.removeAtGameTime = -1.0f;
             state.suspicionAtGameTime = -1.0f;
+            state.itemTakeCount = 0;
             state.appliedRank = 0;
         }
+
+        if (anyWasActive) {
+            if (fromDiscover) {
+                Notification::Show("Discovered");
+            } else {
+                Notification::Show("DisguiseOff");
+            }
+        }
+    }
+
+    static void SoftDiscover(RE::FormID triggerId) {
+        if (Configuration::DebugMode) {
+            logger::info("Soft discover triggered");
+        }
+        RemoveFactionAndLinked(triggerId, true);
+        g_pendingSoftDiscover = true;
+
+        std::thread([]() {
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+            SKSE::GetTaskInterface()->AddTask([]() {
+                if (!Configuration::EnableMod) return;
+                if (!g_pendingSoftDiscover) return;
+
+                auto player = RE::PlayerCharacter::GetSingleton();
+                if (!player) return;
+
+                if (player->IsInCombat()) {
+                    g_pendingSoftDiscover = false;
+                    if (Configuration::DebugMode) {
+                        logger::info("Soft discover: combat started → stay discovered");
+                    }
+                    return;
+                }
+
+                g_pendingSoftDiscover = false;
+                if (Configuration::DebugMode) {
+                    logger::info("Soft discover: no combat → re-evaluating disguise");
+                }
+                Evaluate(false);
+            });
+        }).detach();
     }
 
     void RemoveAllActiveDisguises() {
         if (Configuration::DebugMode) {
             logger::info("Removing all active disguise factions (mod disabled or cleanup)");
         }
-
+        bool any = false;
         for (auto& [formID, state] : ActiveDisguises) {
             if (state.faction && (state.isActive || state.removeAtGameTime > 0.0f || state.suspicionAtGameTime > 0.0f || !state.appliedActors.empty())) {
                 ApplyRemoveTracked(state);
+                if (state.isActive) any = true;
             }
             state.isActive = false;
             state.removeAtGameTime = -1.0f;
             state.suspicionAtGameTime = -1.0f;
+            state.itemTakeCount = 0;
             state.appliedRank = 0;
         }
+        if (any) {
+            Notification::Show("DisguiseOff");
+        }
+    }
+
+    static bool HasDetectedWatcher(RE::Actor* player, RE::TESFaction* faction) {
+        if (!player || !faction) return false;
+        auto processLists = RE::ProcessLists::GetSingleton();
+        if (!processLists) return false;
+        for (auto& handle : processLists->highActorHandles) {
+            auto npc = handle.get();
+            if (!npc || npc.get() == player) continue;
+            if (npc->IsDead()) continue;
+            if (npc->IsPlayerTeammate()) continue;
+            if (!npc->IsInFaction(faction)) continue;
+            if (npc->IsInCombat()) continue;
+            if (!IsDetectedByNpc(npc.get(), player)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    static bool PassesSuspicionGates(RE::Actor* player, ActiveDisguise& state) {
+        if (!player || !state.isActive || !state.faction) return false;
+        if (state.removeAtGameTime > 0.0f) return false;
+        if (player->IsInCombat()) return false;
+        if (!MatchesSuspicionStance(player)) return false;
+        if (!HasDetectedWatcher(player, state.faction)) return false;
+        return true;
     }
 
     struct FactionNeed {
@@ -297,9 +337,7 @@ namespace DisguiseManager {
 
     void Evaluate(bool isLoadEvaluation) {
         if (!Configuration::EnableMod) {
-            if (Configuration::DebugMode) {
-                logger::info("Mod is disabled – skipping evaluation");
-            }
+            if (Configuration::DebugMode) logger::info("Mod is disabled – skipping evaluation");
             return;
         }
 
@@ -311,14 +349,12 @@ namespace DisguiseManager {
         }
 
         const float now = GetCurrentGameTimeSeconds();
-
         std::unordered_map<RE::FormID, FactionNeed> needs;
 
         for (auto& entry : Configuration::DisguiseEntries) {
             for (auto& ft : entry.factions) {
                 if (!ft.faction) continue;
-                auto id = ft.faction->GetFormID();
-                auto& n = needs[id];
+                auto& n = needs[ft.faction->GetFormID()];
                 n.faction = ft.faction;
                 n.editorID = ft.editorID;
             }
@@ -326,27 +362,21 @@ namespace DisguiseManager {
 
         for (auto& entry : Configuration::DisguiseEntries) {
             if (entry.keywords.empty() || entry.factions.empty()) continue;
-
             const int required = static_cast<int>(entry.keywords.size());
             const int worn = CountWornKeywords(player, entry.keywords);
             const bool conditionMet = (worn >= required);
 
             for (auto& ft : entry.factions) {
                 if (!ft.faction) continue;
-                auto id = ft.faction->GetFormID();
-                auto& n = needs[id];
+                auto& n = needs[ft.faction->GetFormID()];
                 n.faction = ft.faction;
                 n.editorID = ft.editorID;
-
                 if (worn > n.bestWorn) {
                     n.bestWorn = worn;
                     n.bestRequired = required;
                 }
-
                 if (conditionMet) {
-                    if (!n.needed || ft.rank > n.bestRank) {
-                        n.bestRank = ft.rank;
-                    }
+                    if (!n.needed || ft.rank > n.bestRank) n.bestRank = ft.rank;
                     n.needed = true;
                     n.bestWorn = worn;
                     n.bestRequired = required;
@@ -354,45 +384,46 @@ namespace DisguiseManager {
             }
         }
 
+        std::vector<std::string> newlyDisguised;
+
         for (auto& [formID, n] : needs) {
             if (!n.faction) continue;
-
             auto& state = ActiveDisguises[formID];
             state.faction = n.faction;
 
             if (Configuration::DebugMode) {
-                logger::info("Faction: {} | Best Worn: {}/{} | Condition: {} | Active: {} | Timer: {} | Suspicion: {} | Rank: {}", n.editorID, n.bestWorn, n.bestRequired, n.needed, state.isActive,
-                             state.removeAtGameTime > 0.0f ? "YES" : "no", state.suspicionAtGameTime > 0.0f ? "YES" : "no", n.needed ? n.bestRank : state.appliedRank);
+                logger::info("Faction: {} | Best Worn: {}/{} | Condition: {} | Active: {} | Timer: {} | Suspicion: {} | Items: {} | Rank: {}", n.editorID, n.bestWorn, n.bestRequired, n.needed, state.isActive,
+                             state.removeAtGameTime > 0.0f ? "YES" : "no", state.suspicionAtGameTime > 0.0f ? "YES" : "no", state.itemTakeCount, n.needed ? n.bestRank : state.appliedRank);
             }
 
             if (n.needed) {
                 if (state.removeAtGameTime > 0.0f) {
                     state.removeAtGameTime = -1.0f;
-                    if (Configuration::DebugMode) {
-                        logger::info("  → Cancelled removal timer");
-                    }
+                    if (Configuration::DebugMode) logger::info("  → Cancelled removal timer");
                 }
 
                 const bool needApply = !state.isActive || !player->IsInFaction(n.faction) || state.appliedRank != n.bestRank;
-
                 if (needApply) {
+                    const bool wasInactive = !state.isActive;
                     ApplyAdd(state, n.faction, n.bestRank);
                     state.isActive = true;
                     state.appliedRank = n.bestRank;
+                    if (wasInactive) {
+                        state.itemTakeCount = 0;
+                        newlyDisguised.push_back(n.editorID);
+                    }
                 } else {
                     CleanupDismissedFollowers(state);
                     SyncCurrentFollowers(state, n.bestRank);
                 }
             } else {
-                ClearSuspicionTimer(state);
+                ClearSuspicionTimer(state, false);
 
                 if (isLoadEvaluation) {
                     if (Configuration::DebugMode) {
                         logger::info("  → Load evaluation: condition not met → removing faction from player/followers");
                     }
-
                     RemoveFactionFromActor(player, n.faction);
-
                     if (Configuration::FollowerSupport) {
                         auto processLists = RE::ProcessLists::GetSingleton();
                         if (processLists) {
@@ -404,12 +435,11 @@ namespace DisguiseManager {
                             }
                         }
                     }
-
                     ApplyRemoveTracked(state);
-
                     state.isActive = false;
                     state.removeAtGameTime = -1.0f;
                     state.suspicionAtGameTime = -1.0f;
+                    state.itemTakeCount = 0;
                     state.appliedRank = 0;
                 } else {
                     if (state.isActive && state.removeAtGameTime < 0.0f) {
@@ -423,40 +453,17 @@ namespace DisguiseManager {
             }
         }
 
-        UpdateTimers();
-
-        if (Configuration::DebugMode) {
-            logger::info("=== Evaluation finished ===");
+        if (!newlyDisguised.empty() && !isLoadEvaluation) {
+            Notification::ShowDisguiseOn(newlyDisguised);
         }
+
+        UpdateTimers();
+        if (Configuration::DebugMode) logger::info("=== Evaluation finished ===");
     }
 
     void OnCombatEnd() {
-        if (Configuration::DebugMode) {
-            logger::info("Combat ended → re-evaluating disguise");
-        }
+        if (Configuration::DebugMode) logger::info("Combat ended → re-evaluating disguise");
         Evaluate(false);
-    }
-
-    // Peaceful faction NPC has detected the player (no LOS-only check)
-    static bool HasDetectedWatcher(RE::Actor* player, RE::TESFaction* faction) {
-        if (!player || !faction) return false;
-
-        auto processLists = RE::ProcessLists::GetSingleton();
-        if (!processLists) return false;
-
-        for (auto& handle : processLists->highActorHandles) {
-            auto npc = handle.get();
-            if (!npc || npc.get() == player) continue;
-            if (npc->IsDead()) continue;
-            if (npc->IsPlayerTeammate()) continue;
-            if (!npc->IsInFaction(faction)) continue;
-            if (npc->IsInCombat()) continue;
-
-            if (!IsDetectedByNpc(npc.get(), player)) continue;
-
-            return true;
-        }
-        return false;
     }
 
     void UpdateTimers() {
@@ -467,24 +474,17 @@ namespace DisguiseManager {
 
         if (player) {
             bool isInCombat = player->IsInCombat();
-
             if (g_pendingPostCombatEvaluate && !isInCombat) {
                 g_pendingPostCombatEvaluate = false;
                 g_playerWasInCombat = false;
-
-                if (Configuration::DebugMode) {
-                    logger::info("Pending post-combat evaluate → re-evaluating disguise");
-                }
+                if (Configuration::DebugMode) logger::info("Pending post-combat evaluate → re-evaluating disguise");
                 OnCombatEnd();
             } else if (g_playerWasInCombat && !isInCombat) {
                 static float lastCombatEndTime = -9999.0f;
                 if (now - lastCombatEndTime > 3.0f) {
                     lastCombatEndTime = now;
                     g_playerWasInCombat = false;
-
-                    if (Configuration::DebugMode) {
-                        logger::info("Player left combat → re-evaluating disguise");
-                    }
+                    if (Configuration::DebugMode) logger::info("Player left combat → re-evaluating disguise");
                     OnCombatEnd();
                 }
             } else {
@@ -506,61 +506,53 @@ namespace DisguiseManager {
             }
         }
         for (auto id : removalExpired) {
-            if (Configuration::DebugMode) {
-                logger::info("Removal timer expired → removing faction (and linked)");
-            }
-            RemoveFactionAndLinked(id);
+            if (Configuration::DebugMode) logger::info("Removal timer expired → removing faction (and linked)");
+            RemoveFactionAndLinked(id, false);
         }
 
-        // ----- Unified suspicion timer (detection + stance) -----
         if (!Configuration::EnableSuspicionTimer || !player) {
             for (auto& [formID, state] : ActiveDisguises) {
-                ClearSuspicionTimer(state);
+                ClearSuspicionTimer(state, false);
             }
-            return;
-        }
+        } else {
+            const bool playerInCombat = player->IsInCombat();
+            const bool stanceOk = MatchesSuspicionStance(player);
+            std::vector<RE::FormID> suspicionExpired;
 
-        const bool playerInCombat = player->IsInCombat();
-        const bool stanceOk = MatchesSuspicionStance(player);
-
-        std::vector<RE::FormID> suspicionExpired;
-
-        for (auto& [formID, state] : ActiveDisguises) {
-            if (!state.isActive || !state.faction) {
-                ClearSuspicionTimer(state);
-                continue;
-            }
-
-            if (state.removeAtGameTime > 0.0f) {
-                ClearSuspicionTimer(state);
-                continue;
-            }
-
-            if (playerInCombat || !stanceOk) {
-                ClearSuspicionTimer(state);
-                continue;
-            }
-
-            if (HasDetectedWatcher(player, state.faction)) {
-                if (state.suspicionAtGameTime < 0.0f) {
-                    const float gameDuration = RealSecondsToGameSeconds(Configuration::SuspicionTimerDuration);
-                    state.suspicionAtGameTime = now + gameDuration;
-                    if (Configuration::DebugMode) {
-                        logger::info("Suspicion timer started for {} ({:.0f} real sec ≈ {:.0f} game sec) — detected + stance", GetFactionLabel(state.faction), Configuration::SuspicionTimerDuration, gameDuration);
-                    }
-                } else if (now >= state.suspicionAtGameTime) {
-                    suspicionExpired.push_back(formID);
+            for (auto& [formID, state] : ActiveDisguises) {
+                if (!state.isActive || !state.faction) {
+                    ClearSuspicionTimer(state, false);
+                    continue;
                 }
-            } else {
-                ClearSuspicionTimer(state);
-            }
-        }
+                if (state.removeAtGameTime > 0.0f) {
+                    ClearSuspicionTimer(state, false);
+                    continue;
+                }
+                if (playerInCombat || !stanceOk) {
+                    ClearSuspicionTimer(state, true);
+                    continue;
+                }
 
-        for (auto id : suspicionExpired) {
-            if (Configuration::DebugMode) {
-                logger::info("Suspicion timer expired → removing faction (and linked)");
+                if (HasDetectedWatcher(player, state.faction)) {
+                    if (state.suspicionAtGameTime < 0.0f) {
+                        const float gameDuration = RealSecondsToGameSeconds(Configuration::SuspicionTimerDuration);
+                        state.suspicionAtGameTime = now + gameDuration;
+                        if (Configuration::DebugMode) {
+                            logger::info("Suspicion timer started for {} ({:.0f} real sec)", GetFactionLabel(state.faction), Configuration::SuspicionTimerDuration);
+                        }
+                        Notification::Show("SuspicionStart");
+                    } else if (now >= state.suspicionAtGameTime) {
+                        suspicionExpired.push_back(formID);
+                    }
+                } else {
+                    ClearSuspicionTimer(state, true);
+                }
             }
-            RemoveFactionAndLinked(id);
+
+            for (auto id : suspicionExpired) {
+                if (Configuration::DebugMode) logger::info("Suspicion timer expired → removing faction (and linked)");
+                RemoveFactionAndLinked(id, true);
+            }
         }
     }
 
@@ -569,23 +561,15 @@ namespace DisguiseManager {
         RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* ev, RE::BSTEventSource<RE::TESEquipEvent>*) override {
             if (!ev || !ev->actor) return RE::BSEventNotifyControl::kContinue;
             if (!Configuration::EnableMod) return RE::BSEventNotifyControl::kContinue;
-
             auto player = RE::PlayerCharacter::GetSingleton();
             if (ev->actor.get() != player) return RE::BSEventNotifyControl::kContinue;
-
             auto form = RE::TESForm::LookupByID(ev->baseObject);
             if (!form || !form->IsArmor()) return RE::BSEventNotifyControl::kContinue;
-
-            if (Configuration::DebugMode) {
-                logger::info("Armor equip/unequip detected (equipped = {})", ev->equipped);
-            }
-
+            if (Configuration::DebugMode) logger::info("Armor equip/unequip detected (equipped = {})", ev->equipped);
             SKSE::GetTaskInterface()->AddTask([]() { Evaluate(false); });
-
             return RE::BSEventNotifyControl::kContinue;
         }
     };
-
     static EquipEventSink g_equipSink;
 
     class HitEventSink : public RE::BSTEventSink<RE::TESHitEvent> {
@@ -593,15 +577,12 @@ namespace DisguiseManager {
         RE::BSEventNotifyControl ProcessEvent(const RE::TESHitEvent* ev, RE::BSTEventSource<RE::TESHitEvent>*) override {
             if (!ev || !ev->cause || !ev->target) return RE::BSEventNotifyControl::kContinue;
             if (!Configuration::EnableMod) return RE::BSEventNotifyControl::kContinue;
-
             auto player = RE::PlayerCharacter::GetSingleton();
             if (ev->cause.get() != player) return RE::BSEventNotifyControl::kContinue;
-
             auto target = ev->target->As<RE::Actor>();
             if (!target || target->IsDead()) return RE::BSEventNotifyControl::kContinue;
 
             std::unordered_set<RE::FormID> toRemove;
-
             for (auto& entry : Configuration::DisguiseEntries) {
                 bool targetInThisEntry = false;
                 for (auto& ft : entry.factions) {
@@ -611,58 +592,35 @@ namespace DisguiseManager {
                     }
                 }
                 if (!targetInThisEntry) continue;
-
                 for (auto& ft : entry.factions) {
                     if (!ft.faction) continue;
                     auto id = ft.faction->GetFormID();
                     auto it = ActiveDisguises.find(id);
-                    if (it != ActiveDisguises.end() && it->second.isActive) {
-                        toRemove.insert(id);
-                    }
+                    if (it != ActiveDisguises.end() && it->second.isActive) toRemove.insert(id);
                 }
             }
-
-            if (toRemove.empty()) {
-                return RE::BSEventNotifyControl::kContinue;
-            }
+            if (toRemove.empty()) return RE::BSEventNotifyControl::kContinue;
 
             if (Configuration::DebugMode) {
                 logger::info("Player attacked member of active disguise faction → removing linked disguise faction(s)");
             }
-
             for (auto id : toRemove) {
-                auto& state = ActiveDisguises[id];
-                ApplyRemoveTracked(state);
-                state.isActive = false;
-                state.removeAtGameTime = -1.0f;
-                state.suspicionAtGameTime = -1.0f;
-                state.appliedRank = 0;
+                RemoveFactionAndLinked(id, true);
             }
 
             g_pendingPostCombatEvaluate = true;
-            if (Configuration::DebugMode) {
-                logger::info("Disguise removed by hit → pending re-evaluate when combat ends");
-            }
-
             std::thread([]() {
                 std::this_thread::sleep_for(std::chrono::seconds(4));
                 SKSE::GetTaskInterface()->AddTask([]() {
                     if (!Configuration::EnableMod) return;
-
                     auto player = RE::PlayerCharacter::GetSingleton();
                     if (!player) return;
-
                     if (player->IsInCombat()) {
-                        if (Configuration::DebugMode) {
-                            logger::info("Post-hit check: still in combat → keep waiting for combat end");
-                        }
+                        if (Configuration::DebugMode) logger::info("Post-hit check: still in combat → keep waiting");
                         return;
                     }
-
                     g_pendingPostCombatEvaluate = false;
-                    if (Configuration::DebugMode) {
-                        logger::info("Post-hit check: not in combat → re-evaluating disguise");
-                    }
+                    if (Configuration::DebugMode) logger::info("Post-hit check: not in combat → re-evaluating");
                     Evaluate(false);
                 });
             }).detach();
@@ -670,8 +628,87 @@ namespace DisguiseManager {
             return RE::BSEventNotifyControl::kContinue;
         }
     };
-
     static HitEventSink g_hitSink;
+
+    class ContainerChangedSink : public RE::BSTEventSink<RE::TESContainerChangedEvent> {
+    public:
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* ev, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
+            if (!ev || !Configuration::EnableMod || !Configuration::EnableItemRestriction) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            auto player = RE::PlayerCharacter::GetSingleton();
+            if (!player) return RE::BSEventNotifyControl::kContinue;
+
+            if (ev->newContainer != player->GetFormID()) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+            if (ev->oldContainer == player->GetFormID()) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+            if (ev->itemCount <= 0) return RE::BSEventNotifyControl::kContinue;
+
+            if (RE::UI::GetSingleton() && RE::UI::GetSingleton()->IsMenuOpen(RE::BarterMenu::MENU_NAME)) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            for (auto& [formID, state] : ActiveDisguises) {
+                if (!PassesSuspicionGates(player, state)) continue;
+
+                state.itemTakeCount += 1;
+                if (Configuration::DebugMode) {
+                    logger::info("Item take counted for {} → {} / limit {}", GetFactionLabel(state.faction), state.itemTakeCount, Configuration::ItemRestrictionLimit);
+                }
+
+                const int limit = Configuration::ItemRestrictionLimit;
+                if (limit <= 0 || state.itemTakeCount > limit) {
+                    SoftDiscover(formID);
+                    break;
+                }
+
+                const int remaining = limit - state.itemTakeCount;
+                Notification::ShowItemTaken(remaining);
+                break;
+            }
+
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    };
+    static ContainerChangedSink g_containerSink;
+
+    class LockChangedSink : public RE::BSTEventSink<RE::TESLockChangedEvent> {
+    public:
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESLockChangedEvent* ev, RE::BSTEventSource<RE::TESLockChangedEvent>*) override {
+            if (!ev || !ev->lockedObject) return RE::BSEventNotifyControl::kContinue;
+            if (!Configuration::EnableMod || !Configuration::EnableItemRestriction) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            auto player = RE::PlayerCharacter::GetSingleton();
+            if (!player) return RE::BSEventNotifyControl::kContinue;
+
+            auto* refr = ev->lockedObject.get();
+            if (!refr) return RE::BSEventNotifyControl::kContinue;
+
+            auto* lock = refr->GetLock();
+            if (!lock || lock->IsLocked()) {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            for (auto& [formID, state] : ActiveDisguises) {
+                if (!PassesSuspicionGates(player, state)) continue;
+
+                if (Configuration::DebugMode) {
+                    logger::info("Unlock while detected by {} → soft discover", GetFactionLabel(state.faction));
+                }
+                SoftDiscover(formID);
+                break;
+            }
+
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    };
+    static LockChangedSink g_lockSink;
 
     static void ScheduleTimerCheck() {
         std::thread([]() {
@@ -688,9 +725,10 @@ namespace DisguiseManager {
         if (source) {
             source->AddEventSink<RE::TESEquipEvent>(&g_equipSink);
             source->AddEventSink<RE::TESHitEvent>(&g_hitSink);
-            logger::info("Equip + Hit event sinks registered");
+            source->AddEventSink<RE::TESContainerChangedEvent>(&g_containerSink);
+            source->AddEventSink<RE::TESLockChangedEvent>(&g_lockSink);
+            logger::info("Equip + Hit + Container + Lock event sinks registered");
         }
-
         ScheduleTimerCheck();
         logger::info("Automatic timer checker started");
         logger::info("DisguiseManager fully registered");

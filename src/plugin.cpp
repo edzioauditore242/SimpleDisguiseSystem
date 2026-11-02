@@ -5,6 +5,7 @@
 
 #include "Configuration.h"
 #include "DisguiseManager.h"
+#include "Notification.h"
 #include "Translation.h"
 
 static void DelayedEvaluate() {
@@ -43,6 +44,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     logger::info("Simple Disguise System Started");
 
     Configuration::Load();
+    Notification::Load();
     Translation::Load();
     DisguiseManager::Register();
     UI::Register();

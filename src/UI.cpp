@@ -32,6 +32,9 @@ namespace UI {
         bool susTimerWritten = false;
         bool susWeaponWritten = false;
         bool susSneakWritten = false;
+        bool notifWritten = false;
+        bool itemEnableWritten = false;
+        bool itemLimitWritten = false;
 
         while (std::getline(in, line)) {
             std::string trimmed = line;
@@ -46,13 +49,12 @@ namespace UI {
             }
 
             if (inGeneral) {
-                // Skip legacy Armed/Sneak lines (replaced by Suspicion)
                 if (trimmed.find("EnableArmedTimer") != std::string::npos || (trimmed.find("ArmedTimer") != std::string::npos && trimmed.find("EnableArmed") == std::string::npos) || trimmed.find("EnableSneakTimer") != std::string::npos ||
                     (trimmed.find("SneakTimer") != std::string::npos && trimmed.find("EnableSneak") == std::string::npos && trimmed.find("Suspicion") == std::string::npos)) {
                     continue;
                 }
 
-                if (trimmed.find("EnableMod") != std::string::npos && trimmed.find("EnableSuspicion") == std::string::npos) {
+                if (trimmed.find("EnableMod") != std::string::npos && trimmed.find("EnableSuspicion") == std::string::npos && trimmed.find("EnableNotifications") == std::string::npos && trimmed.find("EnableItem") == std::string::npos) {
                     buffer << "EnableMod = " << (Configuration::EnableMod ? "true" : "false") << "\n";
                     enableWritten = true;
                     continue;
@@ -92,13 +94,28 @@ namespace UI {
                     susSneakWritten = true;
                     continue;
                 }
+                if (trimmed.find("EnableNotifications") != std::string::npos) {
+                    buffer << "EnableNotifications = " << (Configuration::EnableNotifications ? "true" : "false") << "\n";
+                    notifWritten = true;
+                    continue;
+                }
+                if (trimmed.find("EnableItemRestriction") != std::string::npos) {
+                    buffer << "EnableItemRestriction = " << (Configuration::EnableItemRestriction ? "true" : "false") << "\n";
+                    itemEnableWritten = true;
+                    continue;
+                }
+                if (trimmed.find("ItemRestrictionLimit") != std::string::npos) {
+                    buffer << "ItemRestrictionLimit = " << Configuration::ItemRestrictionLimit << "\n";
+                    itemLimitWritten = true;
+                    continue;
+                }
             }
 
             buffer << line << "\n";
         }
         in.close();
 
-        if (!enableWritten || !timeoutWritten || !followerWritten || !debugWritten || !susEnableWritten || !susTimerWritten || !susWeaponWritten || !susSneakWritten) {
+        if (!enableWritten || !timeoutWritten || !followerWritten || !debugWritten || !susEnableWritten || !susTimerWritten || !susWeaponWritten || !susSneakWritten || !notifWritten || !itemEnableWritten || !itemLimitWritten) {
             buffer << "\n[General]\n";
             if (!enableWritten) buffer << "EnableMod = " << (Configuration::EnableMod ? "true" : "false") << "\n";
             if (!timeoutWritten) buffer << "TimeoutDuration = " << Configuration::TimeoutDuration << "\n";
@@ -108,6 +125,9 @@ namespace UI {
             if (!susTimerWritten) buffer << "SuspicionTimer = " << Configuration::SuspicionTimerDuration << "\n";
             if (!susWeaponWritten) buffer << "SuspicionWeaponDrawn = " << (Configuration::SuspicionWeaponDrawn ? "true" : "false") << "\n";
             if (!susSneakWritten) buffer << "SuspicionSneaking = " << (Configuration::SuspicionSneaking ? "true" : "false") << "\n";
+            if (!notifWritten) buffer << "EnableNotifications = " << (Configuration::EnableNotifications ? "true" : "false") << "\n";
+            if (!itemEnableWritten) buffer << "EnableItemRestriction = " << (Configuration::EnableItemRestriction ? "true" : "false") << "\n";
+            if (!itemLimitWritten) buffer << "ItemRestrictionLimit = " << Configuration::ItemRestrictionLimit << "\n";
         }
 
         std::ofstream out(Configuration::IniPath);
@@ -186,6 +206,30 @@ namespace UI {
         if (ImGuiMCP::Checkbox(Translation::Get("Settings_SuspicionSneaking"), &sneak)) {
             Configuration::SuspicionSneaking = sneak;
             DisguiseManager::UpdateTimers();
+        }
+
+        ImGuiMCP::Spacing();
+        ImGuiMCP::Separator();
+        ImGuiMCP::Spacing();
+
+        bool notif = Configuration::EnableNotifications;
+        if (ImGuiMCP::Checkbox(Translation::Get("Settings_EnableNotifications"), &notif)) {
+            Configuration::EnableNotifications = notif;
+        }
+
+        ImGuiMCP::Spacing();
+        ImGuiMCP::Separator();
+        ImGuiMCP::Spacing();
+
+        bool itemRest = Configuration::EnableItemRestriction;
+        if (ImGuiMCP::Checkbox(Translation::Get("Settings_EnableItemRestriction"), &itemRest)) {
+            Configuration::EnableItemRestriction = itemRest;
+        }
+
+        ImGuiMCP::Text("%s", Translation::Get("Settings_ItemRestrictionLimit"));
+        int limit = Configuration::ItemRestrictionLimit;
+        if (ImGuiMCP::SliderInt("##ItemRestrictionLimit", &limit, 0, 20, "%d")) {
+            Configuration::ItemRestrictionLimit = limit;
         }
 
         ImGuiMCP::Spacing();
@@ -303,12 +347,14 @@ namespace UI {
                 bool isActive = false;
                 bool hasTimer = false;
                 bool hasSuspicion = false;
+                int itemCount = 0;
                 std::int8_t appliedRank = 0;
 
                 if (it != DisguiseManager::ActiveDisguises.end()) {
                     isActive = it->second.isActive;
                     hasTimer = it->second.removeAtGameTime > 0.0f;
                     hasSuspicion = it->second.suspicionAtGameTime > 0.0f;
+                    itemCount = it->second.itemTakeCount;
                     appliedRank = it->second.appliedRank;
                 }
 
@@ -317,6 +363,7 @@ namespace UI {
                 ImGuiMCP::BulletText("%s: %s", Translation::Get("Debug_Timer"), hasTimer ? "YES" : "no");
                 ImGuiMCP::BulletText("%s: %d", Translation::Get("Debug_Rank"), static_cast<int>(appliedRank));
                 ImGuiMCP::BulletText("%s: %s", Translation::Get("Debug_SuspicionTimer"), hasSuspicion ? "YES" : "no");
+                ImGuiMCP::BulletText("%s: %d", Translation::Get("Debug_ItemCount"), itemCount);
                 ImGuiMCP::BulletText("%s: %s", Translation::Get("Debug_ModActive"), isActive ? "YES" : "no");
                 ImGuiMCP::Separator();
             }

@@ -22,11 +22,15 @@ namespace Configuration {
     inline bool FollowerSupport = true;
     inline bool DebugMode = false;
 
-    // Unified suspicion timer (detection-based)
     inline bool EnableSuspicionTimer = false;
     inline float SuspicionTimerDuration = 5.0f;
-    inline bool SuspicionWeaponDrawn = true;  // count weapon drawn
-    inline bool SuspicionSneaking = true;     // count sneaking
+    inline bool SuspicionWeaponDrawn = true;
+    inline bool SuspicionSneaking = true;
+
+    inline bool EnableNotifications = true;
+
+    inline bool EnableItemRestriction = false;
+    inline int ItemRestrictionLimit = 3;
 
     inline std::vector<DisguiseEntry> DisguiseEntries;
     inline std::filesystem::path IniPath;
