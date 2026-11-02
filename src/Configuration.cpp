@@ -261,20 +261,19 @@ namespace Configuration {
             if (out.is_open()) {
                 out << "[General]\n";
                 out << "EnableMod = true\n";
-                out << "TimeoutDuration = 120\n";
-                out << "FollowerSupport = true\n";
+                out << "TimeoutDuration = 5\n";
+                out << "FollowerSupport = false\n";
                 out << "DebugMode = false\n";
-                out << "EnableSuspicionTimer = false\n";
+                out << "EnableSuspicionTimer = true\n";
                 out << "SuspicionTimer = 5\n";
                 out << "SuspicionWeaponDrawn = true\n";
                 out << "SuspicionSneaking = true\n";
                 out << "EnableNotifications = true\n";
-                out << "EnableItemRestriction = false\n";
-                out << "ItemRestrictionLimit = 3\n";
+                out << "EnableItemRestriction = true\n";
+                out << "ItemRestrictionLimit = 1\n";
                 out << "EnableItemCounterResetOnCellChange = true\n\n";
                 out << "[Disguise]\n";
                 out << "; Format: Keyword1,Keyword2|FactionEditorID\n";
-                out << "; Format: Keyword1,Keyword2|Faction1,Faction2\n";
                 out << "; Format: Keyword1,Keyword2|Faction1,Faction2|Rank\n";
                 out.close();
             }
