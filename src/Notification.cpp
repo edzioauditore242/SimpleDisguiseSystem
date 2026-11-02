@@ -89,9 +89,9 @@ namespace Notification {
         if (!Configuration::EnableNotifications) return;
         if (text.empty()) return;
 
-        // Vanilla Debug.Notification (SE ID 52933 / AE ID 53817)
+        // Debug.Notification — SE 52050 / AE 52933 (Address Library)
         using func_t = void (*)(const char*, const char*, bool);
-        static REL::Relocation<func_t> func{RELOCATION_ID(52933, 53817)};
+        static REL::Relocation<func_t> func{RELOCATION_ID(52050, 52933)};
         func(text.c_str(), nullptr, true);
     }
 
