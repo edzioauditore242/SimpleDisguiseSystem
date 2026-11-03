@@ -414,6 +414,7 @@ namespace DisguiseManager {
         }
 
         bool anyNewlyApplied = false;
+        bool startedRemovalTimer = false;
 
         for (auto& [formID, n] : needs) {
             if (!n.faction) continue;
@@ -474,6 +475,7 @@ namespace DisguiseManager {
                     if (state.isActive && state.removeAtGameTime < 0.0f) {
                         const float gameDuration = RealSecondsToGameSeconds(Configuration::TimeoutDuration);
                         state.removeAtGameTime = now + gameDuration;
+                        startedRemovalTimer = true;
                         if (Configuration::DebugMode) {
                             logger::info("  → Started removal timer ({:.0f} real sec ≈ {:.0f} game sec)", Configuration::TimeoutDuration, gameDuration);
                         }
@@ -506,6 +508,10 @@ namespace DisguiseManager {
             if (!allActive.empty()) {
                 Notification::ShowDisguiseOn(allActive);
             }
+        }
+
+        if (startedRemovalTimer && !isLoadEvaluation) {
+            Notification::ShowRemovedArmor(static_cast<int>(Configuration::TimeoutDuration));
         }
 
         UpdateTimers();

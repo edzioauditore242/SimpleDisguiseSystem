@@ -24,7 +24,7 @@ namespace Notification {
         if (!out.is_open()) return;
 
         out << "; Simple Disguise System – notification texts\n";
-        out << "; Placeholders: {factions}  {remaining}\n\n";
+        out << "; Placeholders: {factions}  {remaining}  {TimeRemaining}\n\n";
         out << "[Notifications]\n";
         out << "DisguiseOn=I'm disguised as [{factions}]\n";
         out << "DisguiseOff=I removed my disguise.\n";
@@ -32,6 +32,7 @@ namespace Notification {
         out << "SuspicionClear=I think they didn't notice anything.\n";
         out << "Discovered=I've been discovered by them!\n";
         out << "ItemTaken=They saw me take an item. I can only take [{remaining}] more items.\n";
+        out << "RemovedArmor=I removed my disguise armor. They may become suspicious soon. [{TimeRemaining}] seconds remaining.\n";
         out.close();
         logger::info("Created default notifications INI: {}", g_path.string());
     }
@@ -123,6 +124,20 @@ namespace Notification {
         auto pos = text.find(token);
         if (pos != std::string::npos) {
             text.replace(pos, token.size(), std::to_string(remaining));
+        }
+        ShowRaw(text);
+    }
+
+    void ShowRemovedArmor(int timeRemainingSeconds) {
+        auto text = Lookup("RemovedArmor");
+        if (text.empty()) {
+            text = "I removed my disguise armor. They may become suspicious soon. [{TimeRemaining}] seconds remaining.";
+        }
+
+        const std::string token = "{TimeRemaining}";
+        auto pos = text.find(token);
+        if (pos != std::string::npos) {
+            text.replace(pos, token.size(), std::to_string(timeRemainingSeconds));
         }
         ShowRaw(text);
     }
