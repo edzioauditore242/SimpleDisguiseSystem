@@ -53,13 +53,6 @@ namespace DisguiseManager {
         return std::format("FormID:{:08X}", faction->GetFormID());
     }
 
-    static std::string GetFactionEditorID(RE::TESFaction* faction) {
-        if (!faction) return {};
-        const char* editorID = faction->GetFormEditorID();
-        if (editorID && editorID[0] != '\0') return editorID;
-        return GetFactionLabel(faction);
-    }
-
     static float GetDistance(RE::Actor* player, RE::TESObjectREFR* refr) {
         if (!player || !refr) return 999999.0f;
         const auto p = player->GetPosition();
@@ -489,12 +482,27 @@ namespace DisguiseManager {
             }
         }
 
+        // DisguiseOn: INI editor IDs only
         if (anyNewlyApplied && !isLoadEvaluation) {
             std::vector<std::string> allActive;
-            for (auto& [fid, st] : ActiveDisguises) {
-                if (!st.isActive || !st.faction) continue;
-                allActive.push_back(GetFactionEditorID(st.faction));
+            std::unordered_set<RE::FormID> seen;
+
+            for (auto& entry : Configuration::DisguiseEntries) {
+                for (auto& ft : entry.factions) {
+                    if (!ft.faction) continue;
+                    const RE::FormID id = ft.faction->GetFormID();
+                    if (seen.contains(id)) continue;
+
+                    auto it = ActiveDisguises.find(id);
+                    if (it == ActiveDisguises.end() || !it->second.isActive) continue;
+
+                    seen.insert(id);
+                    if (!ft.editorID.empty()) {
+                        allActive.push_back(ft.editorID);
+                    }
+                }
             }
+
             if (!allActive.empty()) {
                 Notification::ShowDisguiseOn(allActive);
             }
@@ -692,9 +700,7 @@ namespace DisguiseManager {
 
     class ContainerChangedSink : public RE::BSTEventSink<RE::TESContainerChangedEvent> {
     public:
-        RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* ev,
-
-                                              RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* ev, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override {
             if (!ev || !Configuration::EnableMod || !Configuration::EnableItemRestriction) {
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -703,15 +709,9 @@ namespace DisguiseManager {
             if (!player) return RE::BSEventNotifyControl::kContinue;
 
             const auto playerID = player->GetFormID();
-            if (ev->newContainer != playerID) {
-                return RE::BSEventNotifyControl::kContinue;
-            }
-            if (ev->oldContainer == playerID) {
-                return RE::BSEventNotifyControl::kContinue;
-            }
-            if (ev->itemCount <= 0) {
-                return RE::BSEventNotifyControl::kContinue;
-            }
+            if (ev->newContainer != playerID) return RE::BSEventNotifyControl::kContinue;
+            if (ev->oldContainer == playerID) return RE::BSEventNotifyControl::kContinue;
+            if (ev->itemCount <= 0) return RE::BSEventNotifyControl::kContinue;
 
             if (RE::UI::GetSingleton() && RE::UI::GetSingleton()->IsMenuOpen(RE::BarterMenu::MENU_NAME)) {
                 return RE::BSEventNotifyControl::kContinue;
