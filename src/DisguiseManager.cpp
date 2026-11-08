@@ -415,6 +415,7 @@ namespace DisguiseManager {
 
         bool anyNewlyApplied = false;
         bool startedRemovalTimer = false;
+        bool cancelledRemovalTimer = false;
 
         for (auto& [formID, n] : needs) {
             if (!n.faction) continue;
@@ -429,6 +430,7 @@ namespace DisguiseManager {
             if (n.needed) {
                 if (state.removeAtGameTime > 0.0f) {
                     state.removeAtGameTime = -1.0f;
+                    cancelledRemovalTimer = true;
                     if (Configuration::DebugMode) logger::info("  → Cancelled removal timer");
                 }
 
@@ -512,6 +514,10 @@ namespace DisguiseManager {
 
         if (startedRemovalTimer && !isLoadEvaluation) {
             Notification::ShowRemovedArmor(static_cast<int>(Configuration::TimeoutDuration));
+        }
+
+        if (cancelledRemovalTimer && !isLoadEvaluation) {
+            Notification::ShowRequippedArmor();
         }
 
         UpdateTimers();

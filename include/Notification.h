@@ -9,4 +9,5 @@ namespace Notification {
     void ShowDisguiseOn(const std::vector<std::string>& factionEditorIDs);
     void ShowItemTaken(int remaining);
     void ShowRemovedArmor(int timeRemainingSeconds);
+    void ShowRequippedArmor();
 }

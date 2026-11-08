@@ -33,6 +33,7 @@ namespace Notification {
         out << "Discovered=I've been discovered by them!\n";
         out << "ItemTaken=They saw me take an item. I can only take [{remaining}] more items.\n";
         out << "RemovedArmor=I removed my disguise armor. They may become suspicious soon. [{TimeRemaining}] seconds remaining.\n";
+        out << "RequippedArmor=I wore my disguise armor again. I think they did not suspect anything.\n";
         out.close();
         logger::info("Created default notifications INI: {}", g_path.string());
     }
@@ -138,6 +139,14 @@ namespace Notification {
         auto pos = text.find(token);
         if (pos != std::string::npos) {
             text.replace(pos, token.size(), std::to_string(timeRemainingSeconds));
+        }
+        ShowRaw(text);
+    }
+
+    void ShowRequippedArmor() {
+        auto text = Lookup("RequippedArmor");
+        if (text.empty()) {
+            text = "I wore my disguise armor again. I think they did not suspect anything.";
         }
         ShowRaw(text);
     }
