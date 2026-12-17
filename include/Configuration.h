@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace Configuration {
@@ -36,6 +37,7 @@ namespace Configuration {
     // Item restriction allowlist
     inline std::vector<std::string> AllowlistKeywords;
     inline std::vector<std::string> AllowlistEditorIDs;
+    inline std::unordered_set<RE::FormID> AllowlistFormIDs;
 
     inline std::vector<DisguiseEntry> DisguiseEntries;
     inline std::filesystem::path IniPath;

@@ -248,9 +248,23 @@ namespace Configuration {
         }
     }
 
+    static void ResolveAllowlistFormIDs() {
+        AllowlistFormIDs.clear();
+        for (const auto& edid : AllowlistEditorIDs) {
+            auto* form = RE::TESForm::LookupByEditorID(edid);
+            if (form) {
+                AllowlistFormIDs.insert(form->GetFormID());
+                logger::info("Allowlist EditorID resolved: {} → {:08X}", edid, form->GetFormID());
+            } else {
+                logger::warn("Allowlist EditorID not found: {}", edid);
+            }
+        }
+    }
+
     static void LoadItemAllowlist() {
         AllowlistKeywords.clear();
         AllowlistEditorIDs.clear();
+        AllowlistFormIDs.clear();
 
         auto path = std::filesystem::path("Data") / "SKSE" / "Plugins" / "SimpleDisguiseSystem_ItemAllowlist.ini";
 
@@ -321,18 +335,26 @@ namespace Configuration {
             }
         }
 
-        logger::info("Item allowlist loaded. Keywords: {}, EditorIDs: {}", AllowlistKeywords.size(), AllowlistEditorIDs.size());
+        // Resolve now if data is already available; ResolveForms() will do it again after data load
+        ResolveAllowlistFormIDs();
+
+        logger::info("Item allowlist loaded. Keywords: {}, EditorIDs: {}, FormIDs: {}", AllowlistKeywords.size(), AllowlistEditorIDs.size(), AllowlistFormIDs.size());
     }
 
     bool IsItemAllowlisted(RE::FormID baseFormID) {
-        if (AllowlistKeywords.empty() && AllowlistEditorIDs.empty()) {
+        if (AllowlistKeywords.empty() && AllowlistFormIDs.empty() && AllowlistEditorIDs.empty()) {
             return false;
+        }
+
+        // Fast path: FormID resolved from EditorID (Gold001 → 0000000F)
+        if (AllowlistFormIDs.contains(baseFormID)) {
+            return true;
         }
 
         auto* form = RE::TESForm::LookupByID(baseFormID);
         if (!form) return false;
 
-        // Exact EditorID match (case-insensitive)
+        // Fallback: runtime EditorID string (when available)
         const char* edid = form->GetFormEditorID();
         if (edid && edid[0] != '\0') {
             for (const auto& allowed : AllowlistEditorIDs) {
@@ -342,7 +364,7 @@ namespace Configuration {
             }
         }
 
-        // Any matching keyword
+        // Keyword match
         auto* kwForm = form->As<RE::BGSKeywordForm>();
         if (kwForm) {
             for (const auto& kw : AllowlistKeywords) {
@@ -440,6 +462,10 @@ namespace Configuration {
                 }
             }
         }
+
+        // Re-resolve allowlist after game data is ready (Gold001 etc.)
+        ResolveAllowlistFormIDs();
+        logger::info("Allowlist FormIDs after resolve: {}", AllowlistFormIDs.size());
 
         logger::info("Form resolution finished.");
     }
