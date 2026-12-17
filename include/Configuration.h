@@ -33,9 +33,14 @@ namespace Configuration {
     inline int ItemRestrictionLimit = 3;
     inline bool EnableItemCounterResetOnCellChange = true;
 
+    // Item restriction allowlist
+    inline std::vector<std::string> AllowlistKeywords;
+    inline std::vector<std::string> AllowlistEditorIDs;
+
     inline std::vector<DisguiseEntry> DisguiseEntries;
     inline std::filesystem::path IniPath;
 
     void Load();
     void ResolveForms();
+    bool IsItemAllowlisted(RE::FormID baseFormID);
 }

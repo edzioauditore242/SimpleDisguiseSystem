@@ -729,6 +729,14 @@ namespace DisguiseManager {
                 return RE::BSEventNotifyControl::kContinue;
             }
 
+            // Allowlist: ignore ingredients / gold / custom allowed items
+            if (Configuration::IsItemAllowlisted(ev->baseObj)) {
+                if (Configuration::DebugMode) {
+                    logger::info("  Item take ignored (allowlisted) base={:08X}", ev->baseObj);
+                }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
             if (Configuration::DebugMode) {
                 logger::info("ContainerChanged → player gained item (old={:08X}, base={:08X}, count={})", ev->oldContainer, ev->baseObj, ev->itemCount);
             }

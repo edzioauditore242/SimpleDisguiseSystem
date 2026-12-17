@@ -248,6 +248,113 @@ namespace Configuration {
         }
     }
 
+    static void LoadItemAllowlist() {
+        AllowlistKeywords.clear();
+        AllowlistEditorIDs.clear();
+
+        auto path = std::filesystem::path("Data") / "SKSE" / "Plugins" / "SimpleDisguiseSystem_ItemAllowlist.ini";
+
+        if (!std::filesystem::exists(path)) {
+            logger::info("Item allowlist INI not found – creating default: {}", path.string());
+            std::ofstream out(path);
+            if (out.is_open()) {
+                out << "; Simple Disguise System – Item Restriction Allowlist\n";
+                out << "; Items matching these Keywords or EditorIDs are ignored by item restriction.\n";
+                out << "; Keywords: any item that has ANY listed keyword is ignored.\n";
+                out << "; EditorID: exact match on the item's EditorID is ignored.\n";
+                out << "; Multiple values on one line (comma-separated) OR multiple lines both work.\n\n";
+                out << "[Allowlist]\n";
+                out << "; Keywords = VendorItemIngredient,OCF_IngrPlant\n";
+                out << "; EditorID = Gold001\n";
+                out.close();
+            }
+            return;
+        }
+
+        std::ifstream file(path);
+        if (!file.is_open()) {
+            logger::error("Failed to open item allowlist INI: {}", path.string());
+            return;
+        }
+
+        std::string line;
+        std::string section;
+
+        while (std::getline(file, line)) {
+            if (!line.empty() && static_cast<unsigned char>(line[0]) == 0xEF) {
+                line.erase(0, 3);
+            }
+            line = Trim(line);
+
+            if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+
+            if (line.front() == '[' && line.back() == ']') {
+                section = Trim(line.substr(1, line.size() - 2));
+                continue;
+            }
+
+            if (section != "Allowlist") continue;
+
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+
+            std::string key = Trim(line.substr(0, eq));
+            std::string value = Trim(line.substr(eq + 1));
+            if (key.empty() || value.empty()) continue;
+
+            if (key == "Keywords") {
+                auto parts = Split(value, ',');
+                for (auto& p : parts) {
+                    if (!p.empty()) {
+                        AllowlistKeywords.push_back(p);
+                        logger::info("Allowlist keyword: {}", p);
+                    }
+                }
+            } else if (key == "EditorID") {
+                auto parts = Split(value, ',');
+                for (auto& p : parts) {
+                    if (!p.empty()) {
+                        AllowlistEditorIDs.push_back(p);
+                        logger::info("Allowlist EditorID: {}", p);
+                    }
+                }
+            }
+        }
+
+        logger::info("Item allowlist loaded. Keywords: {}, EditorIDs: {}", AllowlistKeywords.size(), AllowlistEditorIDs.size());
+    }
+
+    bool IsItemAllowlisted(RE::FormID baseFormID) {
+        if (AllowlistKeywords.empty() && AllowlistEditorIDs.empty()) {
+            return false;
+        }
+
+        auto* form = RE::TESForm::LookupByID(baseFormID);
+        if (!form) return false;
+
+        // Exact EditorID match (case-insensitive)
+        const char* edid = form->GetFormEditorID();
+        if (edid && edid[0] != '\0') {
+            for (const auto& allowed : AllowlistEditorIDs) {
+                if (_stricmp(edid, allowed.c_str()) == 0) {
+                    return true;
+                }
+            }
+        }
+
+        // Any matching keyword
+        auto* kwForm = form->As<RE::BGSKeywordForm>();
+        if (kwForm) {
+            for (const auto& kw : AllowlistKeywords) {
+                if (kwForm->HasKeywordString(kw)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     void Load() {
         DisguiseEntries.clear();
 
@@ -314,6 +421,8 @@ namespace Configuration {
                 LoadDisguiseEntriesFromFile(path);
             }
         }
+
+        LoadItemAllowlist();
 
         logger::info("INI load complete. Total disguise entries: {}", DisguiseEntries.size());
     }
