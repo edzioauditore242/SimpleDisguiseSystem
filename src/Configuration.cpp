@@ -463,7 +463,7 @@ namespace Configuration {
             }
         }
 
-        // Re-resolve allowlist after game data is ready (Gold001 etc.)
+        // Re-resolve allowlist after game data is ready
         ResolveAllowlistFormIDs();
         logger::info("Allowlist FormIDs after resolve: {}", AllowlistFormIDs.size());
 
